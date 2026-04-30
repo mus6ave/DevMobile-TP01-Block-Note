@@ -1,215 +1,189 @@
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-
+import 'package:connectivity_plus/connectivity_plus.dart';
 import '../models/note.dart';
 import '../services/note_service.dart';
-import 'create_page.dart';
-import 'detail_page.dart';
+import '../services/connectivity_service.dart';
+import '../pages/create_page.dart';
+import '../pages/api_notes_page.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({Key? key}) : super(key: key);
+  const HomePage({super.key});
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
-  String _query = '';
+  final ConnectivityService _connectivityService = ConnectivityService();
+  bool _isConnected = false;
 
-  Color hexToColor(String couleur) {
-    return Color(
-      int.parse(
-        'FF${couleur.replaceAll('#', '')}',
-        radix: 16,
-      ),
-    );
+  @override
+  void initState() {
+    super.initState();
+    _checkConnectivity();
+    _listenToConnectivity();
   }
 
-  Future<void> _ouvrirCreatePage() async {
+  Future<void> _checkConnectivity() async {
+    final connected = await _connectivityService.isConnected();
+    setState(() => _isConnected = connected);
+  }
+
+  void _listenToConnectivity() {
+    _connectivityService.connectivityStream.listen((result) {
+      setState(() {
+        _isConnected =
+            result == ConnectivityResult.wifi ||
+            result == ConnectivityResult.mobile ||
+            result == ConnectivityResult.ethernet;
+      });
+    });
+  }
+
+
+  Future<void> _naviguerVersCreation({Note? note}) async {
+    final noteService = context.read<NoteService>();
+
     final result = await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => const CreateNotePage(),
-      ),
+      MaterialPageRoute(builder: (_) => CreateNotePage(noteAModifier: note)),
     );
 
     if (result != null && result is Note) {
-      context.read<NoteService>().addNote(result);
+      if (note == null) {
+
+        await noteService.addNote(result);
+      } else {
+
+        await noteService.updateNote(result);
+      }
     }
   }
 
-  Future<void> _ouvrirDetailPage(Note note) async {
-    final result = await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => DetailNotePage(
-          note: note,
-        ),
-      ),
-    );
-
-    if (result != null && result is Map) {
-      final action = result['action'];
-
-      if (action == 'deleted') {
-        context.read<NoteService>().deleteNote(note.id);
-      }
-
-      if (action == 'modified') {
-        final Note noteModifiee = result['note'];
-        context.read<NoteService>().updateNote(noteModifiee);
-      }
-    }
+  Color hexToColor(String hex) {
+    return Color(int.parse('FF${hex.replaceAll('#', '')}', radix: 16));
   }
 
   @override
   Widget build(BuildContext context) {
-    final service = context.watch<NoteService>();
-
-    final notes = _query.isEmpty
-        ? service.notes
-        : service.search(_query);
-
     return Scaffold(
-
       appBar: AppBar(
-        title: Text(
-          "Bloc-Notes (${service.notes.length})",
-        ),
-        centerTitle: true,
-
+        title: const Text('Bloc-Notes'),
+        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
         actions: [
-          PopupMenuButton<TypeTri>(
-            icon: const Icon(Icons.sort),
-
-            onSelected: (tri) {
-              context
-                  .read<NoteService>()
-                  .setTri(tri);
+          // Icône statut connexion
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Icon(
+              _isConnected ? Icons.wifi : Icons.wifi_off,
+              color: _isConnected ? Colors.green : Colors.red,
+            ),
+          ),
+          // Bouton vers ApiNotesPage
+          IconButton(
+            icon: const Icon(Icons.cloud),
+            tooltip: 'Notes API',
+            onPressed: () {
+              if (_isConnected) {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const ApiNotesPage()),
+                );
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      ' Hors ligne — Synchronisation indisponible',
+                    ),
+                    backgroundColor: Colors.orange,
+                  ),
+                );
+              }
             },
-
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: TypeTri.dateRecent,
-                child: Text(
-                  "Date (récent d'abord)",
-                ),
-              ),
-
-              PopupMenuItem(
-                value: TypeTri.dateAncien,
-                child: Text(
-                  "Date (ancien d'abord)",
-                ),
-              ),
-
-              PopupMenuItem(
-                value: TypeTri.titreAZ,
-                child: Text(
-                  "Titre A → Z",
-                ),
-              ),
-
-              PopupMenuItem(
-                value: TypeTri.titreZA,
-                child: Text(
-                  "Titre Z → A",
-                ),
-              ),
-            ],
           ),
         ],
-
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(60),
-          child: Padding(
-            padding: const EdgeInsets.all(10),
-            child: TextField(
-              onChanged: (value) {
-                setState(() {
-                  _query = value;
-                });
-              },
-              decoration: InputDecoration(
-                hintText: "Rechercher une note...",
-                prefixIcon: const Icon(Icons.search),
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius:
-                  BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-          ),
-        ),
       ),
 
-      body: notes.isEmpty
-          ? const Center(
-        child: Text(
-          "Aucune note",
-          style: TextStyle(fontSize: 18),
-        ),
-      )
-          : ListView.builder(
-        itemCount: notes.length,
-        itemBuilder: (context, index) {
-          final note = notes[index];
+      body: Consumer<NoteService>(
+        builder: (context, noteService, _) {
+          final notes = noteService.notes;
 
-          return Card(
-            margin: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 6,
-            ),
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border(
-                  left: BorderSide(
-                    color: hexToColor(note.couleur),
-                    width: 4,
+          if (notes.isEmpty) {
+            return const Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.note_add, size: 80, color: Colors.grey),
+                  SizedBox(height: 16),
+                  Text(
+                    'Aucune note\nAppuyez sur + pour commencer',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.grey, fontSize: 16),
                   ),
-                ),
+                ],
               ),
-              child: ListTile(
-                onTap: () =>
-                    _ouvrirDetailPage(note),
+            );
+          }
 
-                title: Text(
-                  note.titre,
-                  maxLines: 1,
-                  overflow:
-                  TextOverflow.ellipsis,
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
+          return ListView.builder(
+            padding: const EdgeInsets.all(8),
+            itemCount: notes.length,
+            itemBuilder: (context, index) {
+              final note = notes[index];
+              return Card(
 
-                subtitle: Text(
-                  note.contenu,
-                  maxLines: 2,
-                  overflow:
-                  TextOverflow.ellipsis,
+                color: hexToColor(note.couleur).withOpacity(0.4),
+                margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+                child: ListTile(
+                  title: Text(
+                    note.titre,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (note.contenu.isNotEmpty)
+                        Text(
+                          note.contenu,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      Text(
+                        note.dateCreation.toString().substring(
+                          0,
+                          16,
+                        ),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey,
+                        ),
+                      ),
+                    ],
+                  ),
+                  trailing: PopupMenuButton<String>(
+                    onSelected: (value) async {
+                      if (value == 'edit') {
+                        await _naviguerVersCreation(note: note);
+                      } else if (value == 'delete') {
+                        await noteService.deleteNote(note.id);
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'edit', child: Text('Modifier')),
+                      PopupMenuItem(value: 'delete', child: Text('Supprimer')),
+                    ],
+                  ),
+                  onTap: () => _naviguerVersCreation(note: note),
                 ),
-                leading: Text(
-                note.dateCreation.toString(),
-                maxLines: 2,
-                overflow:
-                TextOverflow.ellipsis,
-              ),
-
-                trailing: const Icon(
-                  Icons.arrow_forward_ios,
-                  size: 16,
-                ),
-              ),
-            ),
+              );
+            },
           );
         },
       ),
 
       floatingActionButton: FloatingActionButton(
-        onPressed: _ouvrirCreatePage,
+        onPressed: () => _naviguerVersCreation(),
         child: const Icon(Icons.add),
       ),
     );
